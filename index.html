@@ -116,6 +116,9 @@ details.mastery[open] .m-closed, details.mastery:not([open]) .m-open{display:non
 button,a,summary{touch-action:manipulation}
 .backup{display:flex;flex-direction:column;gap:10px;width:100%;max-width:560px}
 .backup textarea{font:inherit;font-size:16px;width:100%;min-height:8rem;padding:10px;border:1.5px solid var(--rule);border-radius:10px;background:var(--sheet);color:var(--ink)}
+.backup .filebtn{position:relative;cursor:pointer;align-self:flex-start}
+.backup .or{margin:2px 0 -4px}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
 .tab.exam-tab .n{background:var(--shu);color:var(--sheet)}
 .tab.exam-tab[aria-selected="true"] .n{background:var(--ai-ink);color:var(--shu)}
 .mode-hint{margin:-6px 4px 0;color:var(--ink-2);font-size:.95rem}
@@ -4279,22 +4282,46 @@ function showBackup(txt){
   clearTimers();
   $('#stage').innerHTML = `<div class="q"><div class="backup">
     <p class="ask">${txt ? 'Your backup code' : 'Restore a backup'}</p>
-    <p class="muted">${txt ? 'Select all of this text and copy it. Paste it into "Restore backup" on your other device.' : 'Paste a backup code from "Copy backup". This replaces the progress on this device (and in your account).'}</p>
-    <textarea id="bk-text" spellcheck="false" autocomplete="off" ${txt?'readonly':''}>${esc(txt)}</textarea>
+    <p class="muted">${txt ? 'Select all of this text and copy it. Paste it into "Restore backup" on your other device.' : 'Easiest: choose your backup file (a .txt file with the code inside). Or paste the code below. This replaces the progress on this device.'}</p>
+    ${txt ? '' : '<label class="btn filebtn">Choose backup file<input type="file" id="bk-file" class="vh" accept=".txt,text/plain"></label><p class="muted or">or paste the code:</p>'}
+    <textarea id="bk-text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" ${txt?'readonly':''}>${esc(txt)}</textarea>
     <p class="msg" id="bk-msg"></p>
     <div class="row-btns">${txt ? '' : '<button class="btn" data-act="bk-apply">Restore</button>'}<button class="btn ghost" data-act="go-today">Back to Today</button></div>
   </div></div>`;
+  const f = $('#bk-file');
+  if(f) f.addEventListener('change', ()=>{
+    const file = f.files && f.files[0]; if(!file) return;
+    const r = new FileReader();
+    r.onload = ()=>{ $('#bk-text').value = String(r.result||'').trim(); applyBackup(); };
+    r.onerror = ()=>{ const m=$('#bk-msg'); m.className='msg bad'; m.textContent='Could not open that file. Try again, or paste the code.'; };
+    r.readAsText(file);
+  });
+}
+/* read a backup code even if extra text, spaces or line breaks came along with it */
+function parseBackup(v){
+  let s = String(v||'');
+  const i = s.indexOf('HDOJO1:');
+  if(i >= 0) s = s.slice(i + 7);
+  const run = s.match(/[A-Za-z0-9+/=\s]+/);   // the code itself: stops at any other text
+  s = (run ? run[0] : '').replace(/\s+/g, '');
+  const eq = s.indexOf('='); if(eq >= 0) s = s.slice(0, eq);
+  while(s.length % 4) s += '=';
+  return { raw: s, len: s.replace(/=+$/,'').length };
 }
 function applyBackup(){
   const v = ($('#bk-text')||{}).value || '', m = $('#bk-msg');
+  const bad = t => { m.className='msg bad'; m.textContent=t; };
+  if(!v.trim()) return bad('Paste your code first, or tap "Choose backup file".');
+  const p = parseBackup(v);
+  let d = null;
+  try{ d = JSON.parse(decodeURIComponent(escape(atob(p.raw)))); }catch(e){ d = null; }
+  if(!d || typeof d!=='object' || !d.rows)
+    return bad(`That code is incomplete or changed (${p.len.toLocaleString()} characters came through). Part of it was probably lost while copying. Tap "Choose backup file" instead, or copy the whole code again.`);
   try{
-    const raw = v.trim().replace(/^HDOJO1:/,'');
-    const d = JSON.parse(decodeURIComponent(escape(atob(raw))));
-    if(!d || typeof d!=='object' || !d.rows) throw new Error('bad');
     mergeState(d); srsMigrate(S.srs); FRESH = false; save();
     buildVocab(); syncSettings(); renderRowPick(); renderMastery();
     m.className='msg ok'; m.textContent='Progress restored.';
-  }catch(e){ m.className='msg bad'; m.textContent='That code did not work. Copy the whole code and try again.'; }
+  }catch(e){ bad('The code is fine, but restoring stopped with an error: ' + (e && e.message || e)); }
 }
 /* "Your letters" starts folded on phones so the drills come first */
 let lettersProg = false;
